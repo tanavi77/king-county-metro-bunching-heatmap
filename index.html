@@ -54,15 +54,21 @@
 
         /* Info box on the top-left */
         #info-box {
-            top: 0;
+            top: 50px;
             left: 0;
-            margin: 20px;
+            margin: 10px;
             padding-bottom: 10px;
         }
 
+        .mapboxgl-ctrl-group {
+            position: relative;
+            top: 530px;
+            left: 20px
+    }
+
         /* Controls + legend on the top-right */
         #controls {
-            top: 0;
+            top: 40px;
             right: 0;
             margin: 20px;
             padding-bottom: 10px;
@@ -134,10 +140,74 @@
         .mapboxgl-ctrl-group button.mapboxgl-ctrl-compass {
             cursor: unset;
         }
+
+        /* Navigation bar styling */
+        .topnav {
+            background-color: #333;
+            overflow: hidden;
+            position: fixed;
+            top: 0;
+            width: 100%;
+            z-index: 1000;
+        }
+
+        .topnav a {
+            float: left;
+            display: block;
+            color: #f2f2f2;
+            text-align: center;
+            padding: 14px 20px;
+            text-decoration: none;
+            font-size: 18px;
+            transition: background-color 0.3s ease;
+        }
+
+        .topnav a:hover {
+            background-color: #ddd;
+            color: black;
+        }
+
+        .topnav a.active {
+            background-color: #d1d1d1;
+            color: rgb(0, 0, 0);
+        }
+
+        .topnav .icon {
+            display: none;
+        }
+
+        /* Adjust map to account for fixed navbar */
+        #map {
+            top: 1px;
+        }
+
+        .map-overlay {
+            top: 500px;
+        }
     </style>
 </head>
 
 <body>
+
+     <div class="topnav" id="myTopnav">
+        <!-- Active link pointing to the index.html page -->
+        <a class="active" href="index.html"> King County Metro Bunching</a>
+
+        <!-- Links to other sections -->
+        <a href="section1.html">Project Description</a>
+        <a href="section2.html">Section 2</a>
+        <a href="section3.html">Section 3</a>
+
+        <!-- Additional links -->
+        <a href="see_also.html">See Also</a>
+        <a href="references.html">References</a>
+
+        <!-- "Hamburger menu" / "Bar icon" to toggle the navigation links on smaller screens -->
+        <a href="javascript:void(0);" class="icon">
+            <i class="fa fa-bars"></i>
+        </a>
+    </div>
+
     <div id="map"></div>
 
     <!-- Info overlay: title + hover details -->
@@ -308,6 +378,7 @@
                 data: geojson
             });
 
+            // Heatmap layer for overall density
             map.addLayer({
                 id: 'bunching-heat',
                 type: 'heatmap',
@@ -319,62 +390,70 @@
                 ],
                 maxzoom: 15,
                 paint: {
-                    'heatmap-weight': 1,
+                    // Weight points by bunching severity
+                    'heatmap-weight': [
+                        'interpolate',
+                        ['linear'],
+                        ['get', 'bunching_severity'],
+                        0, 0,
+                        1, 0.5,
+                        2, 1
+                    ],
                     'heatmap-intensity': [
                         'interpolate',
                         ['linear'],
                         ['zoom'],
-                        9, 0.3,
-                        14, 1.5
+                        9, 1.2,
+                        14, 3.0
                     ],
                     'heatmap-color': [
                         'interpolate',
                         ['linear'],
                         ['heatmap-density'],
                         0, "rgba(0,0,0,0)",
-                        0.4, "rgba(0,0,0,0)",
-                        0.5, "rgba(255,165,0,0.5)",
-                        0.7, "rgba(255,69,0,0.75)",
-                        0.85, "rgba(255,0,0,0.9)",
-                        1, "rgba(178,24,43,1)"
+                        0.6, "rgba(255,140,0,0.7)",
+                        0.8, "rgba(255,69,0,0.85)",
+                        1, "rgba(255,0,0,1)"
                     ],
                     'heatmap-radius': [
                         'interpolate',
                         ['linear'],
                         ['zoom'],
-                        9, 2,
-                        14, 10
+                        9, 8,
+                        14, 40
                     ],
                     'heatmap-opacity': [
                         'interpolate',
                         ['linear'],
                         ['zoom'],
-                        12, 0.9,
-                        15, 0
+                        9, 0.9,
+                        12, 0.0
                     ]
                 }
             });
 
+            // Circle layer for individual events when zoomed in
             map.addLayer({
                 id: 'bunching-points',
                 type: 'circle',
                 source: 'bunching',
-                minzoom: 13,
+                minzoom: 10,
                 paint: {
                     'circle-radius': [
                         'interpolate',
                         ['linear'],
                         ['zoom'],
-                        13, 4,
-                        16, 10
+                        10, 4,
+                        14, 14
                     ],
                     'circle-color': '#d73027',
                     'circle-opacity': [
                         'interpolate',
                         ['linear'],
                         ['zoom'],
-                        13, 0,
-                        14, 0.85
+                        10, 0.7,
+                        11, 0.85,
+                        13, 1
                     ]
                 }
             });
@@ -417,6 +496,61 @@
             severity2 = geojson;
 
             map.on('load', () => {
+                /* ---------- TOP‑5 DENSEST AREAS USING PURE MAPBOX CLUSTERING---------- */
+
+                // Add cluster source
+                map.addSource('cluster-source', {
+                    type: 'geojson',
+                    data: severity2,
+                    cluster: true,
+                    clusterRadius: 60,
+                    clusterMaxZoom: 14
+                });
+
+                // Add top-5 cluster highlighting using render event
+                map.on('render', () => {
+                    const clusterFeatures = map.querySourceFeatures('cluster-source', { sourceLayer: '' });
+
+                    const clusters = clusterFeatures
+                        .filter(f => f.properties.cluster)
+                        .map(f => ({
+                            id: f.properties.cluster_id,
+                            count: f.properties.point_count,
+                            coordinates: f.geometry.coordinates
+                        }))
+                        .sort((a, b) => b.count - a.count)
+                        .slice(0, 5);
+
+                    if (clusters.length === 0) return;
+
+                    const geo = {
+                        type: 'FeatureCollection',
+                        features: clusters.map(c => ({
+                            type: 'Feature',
+                            geometry: { type: 'Point', coordinates: c.coordinates },
+                            properties: { count: c.count }
+                        }))
+                    };
+
+                    if (map.getSource('top5-circles')) {
+                        map.getSource('top5-circles').setData(geo);
+                    } else {
+                        map.addSource('top5-circles', { type: 'geojson', data: geo });
+
+                        map.addLayer({
+                            id: 'top5-circles',
+                            type: 'circle',
+                            source: 'top5-circles',
+                            paint: {
+                                'circle-radius': 60,
+                                'circle-stroke-width': 4,
+                                'circle-stroke-color': 'white',
+                                'circle-color': 'rgba(0,0,0,0)'
+                            }
+                        });
+                    }
+                });
+
                 addMapLayers(severity2);
                 addLegend();
                 buildRouteFilters(severity2);
